@@ -10,8 +10,35 @@ All runtime behaviour is controlled through environment variables loaded from `.
 
 | Variable | Type | Description |
 |---|---|---|
-| `DHAN_CLIENT_ID` | string | Your DhanHQ client ID. Found in the DhanHQ developer portal. Used in every API request as the `client-id` header and in order payloads as `dhanClientId`. |
-| `DHAN_ACCESS_TOKEN` | string | JWT access token from the DhanHQ developer portal. Passed as the `access-token` header. Tokens expire — regenerate them when you see 401 errors. |
+| `DHAN_CLIENT_ID` | string | Your DhanHQ client ID. Found in the DhanHQ developer portal. |
+| `DHAN_ACCESS_TOKEN` | string | JWT access token (24-hour lifetime). Used as fallback when `DHAN_PIN` / `DHAN_TOTP_SECRET` are not set. |
+
+### Auto Token Refresh (Recommended)
+
+DhanHQ access tokens expire every 24 hours. Set these to enable fully automated token refresh — no manual intervention needed.
+
+| Variable | Type | Description |
+|---|---|---|
+| `DHAN_PIN` | string | Your 6-digit DhanHQ login PIN. |
+| `DHAN_TOTP_SECRET` | string | Base32 TOTP secret from your Dhan authenticator setup. Use `pyotp.random_base32()` to generate one, then register it in the Dhan app. |
+
+**How it works:**
+1. On startup, `DhanAuthManager` loads `dhan_token.json` if the cached token is still valid.
+2. If expired or missing, it calls `DhanLogin.generate_token(pin, totp)` to get a fresh token.
+3. A background task checks every 10 minutes and refreshes **30 minutes before expiry** — platform never hits an expired token mid-session.
+4. If a live API call returns `DH-901` or `DH-807` (auth error), the client auto-regenerates and retries the request transparently.
+5. Token status is visible at `GET /api/auth`.
+
+**Cron fallback** — if you prefer cron over the background task, run at 08:00 IST daily:
+```bash
+0 8 * * 1-5 cd /path/to/dhan_algo && source venv/bin/activate && python -c "
+import asyncio
+from core.auth import DhanAuthManager
+import os; from dotenv import load_dotenv; load_dotenv()
+mgr = DhanAuthManager(os.getenv('DHAN_CLIENT_ID'), os.getenv('DHAN_PIN'), os.getenv('DHAN_TOTP_SECRET'))
+asyncio.run(mgr.generate())
+"
+```
 
 ### Trading Mode
 
